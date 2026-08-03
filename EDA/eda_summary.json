@@ -1,0 +1,187 @@
+{
+  "n_species": 2000,
+  "n_total_samples": 120000,
+  "fig01": {
+    "n_geo_tagged": 119631,
+    "n_total": 120000,
+    "geo_coverage_pct": 99.69
+  },
+  "fig02": {
+    "continent_counts": {
+      "train": {
+        "North America": 50542,
+        "South America": 2189,
+        "Europe": 12091,
+        "Africa": 3379,
+        "Asia": 4983,
+        "Oceania": 6571,
+        "Antarctica": 2,
+        "Unknown": 243
+      },
+      "val": {
+        "North America": 12648,
+        "South America": 549,
+        "Europe": 3004,
+        "Africa": 837,
+        "Asia": 1260,
+        "Oceania": 1638,
+        "Antarctica": 0,
+        "Unknown": 64
+      },
+      "test": {
+        "North America": 12572,
+        "South America": 577,
+        "Europe": 3033,
+        "Africa": 853,
+        "Asia": 1268,
+        "Oceania": 1635,
+        "Antarctica": 0,
+        "Unknown": 62
+      }
+    },
+    "continent_pct_geo_coverage": {
+      "train": {
+        "North America": 66.7,
+        "South America": 66.0,
+        "Europe": 66.7,
+        "Africa": 66.7,
+        "Asia": 66.3,
+        "Oceania": 66.8,
+        "Antarctica": 100.0,
+        "Unknown": 65.9
+      },
+      "val": {
+        "North America": 16.7,
+        "South America": 16.6,
+        "Europe": 16.6,
+        "Africa": 16.5,
+        "Asia": 16.8,
+        "Oceania": 16.6,
+        "Antarctica": 0.0,
+        "Unknown": 17.3
+      },
+      "test": {
+        "North America": 16.6,
+        "South America": 17.4,
+        "Europe": 16.7,
+        "Africa": 16.8,
+        "Asia": 16.9,
+        "Oceania": 16.6,
+        "Antarctica": 0.0,
+        "Unknown": 16.8
+      }
+    },
+    "n_continents_represented": 8
+  },
+  "fig03": {
+    "top_countries": [
+      "US",
+      "CA",
+      "MX",
+      "AU",
+      "NZ",
+      "RU",
+      "ZA",
+      "GB",
+      "IT",
+      "FR",
+      "DE",
+      "IN",
+      "TW",
+      "ES",
+      "HK",
+      "AR",
+      "CR",
+      "MY",
+      "CO",
+      "BR"
+    ],
+    "top20_share_of_geo_samples_pct": 88.54,
+    "n_unique_countries": 223
+  },
+  "fig04": {
+    "n_hexbin_samples": 79757
+  },
+  "fig05": {
+    "geocellizer_cells": 648,
+    "geocellizer_empty_cells": 375,
+    "geocellizer_empty_cells_pct": 57.9,
+    "geocellizer_max_cell_count": 6559,
+    "geocellizer_median_nonempty_cell_count": 29.0
+  },
+  "fig06": {
+    "js_divergence_train_val": 0.00253,
+    "js_divergence_train_test": 0.00206
+  },
+  "fig07": {
+    "range_radius_km_min": 12.921955018319727,
+    "range_radius_km_median": 550.2037483281812,
+    "range_radius_km_mean": 1063.8894964890815,
+    "range_radius_km_max": 5924.716477757643,
+    "n_species_with_geo": 2000
+  },
+  "fig08": {
+    "spearman_rho_count_vs_radius": 0.0098,
+    "spearman_pvalue": 0.6615535002559009
+  },
+  "fig09": {
+    "gini_coefficient_train": 0.0,
+    "max_species_count": 40,
+    "min_species_count": 40,
+    "imbalance_ratio_max_over_min": 1.0
+  },
+  "fig10": {
+    "per_species_count_summary": {
+      "mean": {
+        "train": 40.0,
+        "val": 10.0,
+        "test": 10.0
+      },
+      "median": {
+        "train": 40.0,
+        "val": 10.0,
+        "test": 10.0
+      },
+      "std": {
+        "train": 0.0,
+        "val": 0.0,
+        "test": 0.0
+      }
+    }
+  },
+  "fig11": {
+    "missing_gps_pct_by_split": {
+      "train": 0.3,
+      "val": 0.32,
+      "test": 0.31
+    },
+    "missing_gps_pct_by_kingdom": {
+      "Animalia": 0.35,
+      "Plantae": 0.26,
+      "Fungi": 0.21
+    }
+  },
+  "fig12": {
+    "n_kingdoms": 3,
+    "n_phyla": 13,
+    "n_classes": 37
+  },
+  "fig13": {
+    "n_genera": 1513,
+    "mean_species_per_genus": 1.32,
+    "max_species_in_single_genus": 10,
+    "pct_genera_with_single_species": 81.2
+  },
+  "fig14": {
+    "peak_richness_lat_band": "(30, 40]",
+    "peak_richness_species_count": 1467
+  },
+  "fig15": {
+    "range_radius_by_kingdom_mean_km": {
+      "Animalia": 884.3,
+      "Plantae": 1190.7,
+      "Fungi": 2309.2
+    }
+  },
+  "fig16": {}
+}

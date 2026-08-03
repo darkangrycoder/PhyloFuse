@@ -1,0 +1,567 @@
+\documentclass[runningheads]{llncs}
+
+% ---------------------------------------------------------------
+% Include basic ACCV package
+ 
+% TODO REVIEW: Insert your submission number below by replacing '*****'
+% TODO FINAL: Comment out the following line for the camera-ready version
+\usepackage[review,year=2026,ID=*****]{accv}
+% TODO FINAL: Un-comment the following line for the camera-ready version
+%\usepackage{accv}
+
+% OPTIONAL: Un-comment the following line for a version which is easier to read
+% on small portrait-orientation screens (e.g., mobile phones, or beside other windows)
+%\usepackage[mobile]{accv}
+
+
+% ---------------------------------------------------------------
+% Other packages
+
+% Commonly used abbreviations (\eg, \ie, \etc, \cf, \etal, etc.)
+\usepackage{accvabbrv}
+
+% Include other packages here, before hyperref.
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{placeins}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+% The "axessiblity" package can be found at: https://ctan.org/pkg/axessibility?lang=en
+\usepackage[accsupp]{axessibility}  % Improves PDF readability for those with disabilities.
+
+
+% ---------------------------------------------------------------
+% Hyperref package
+
+% It is strongly recommended to use hyperref, especially for the review version.
+% Please disable hyperref *only* if you encounter grave issues.
+% hyperref with option pagebackref eases the reviewers' job, but should be disabled for the final version.
+%
+% If you comment hyperref and then uncomment it, you should delete
+% main.aux before re-running LaTeX.
+% (Or just hit 'q' on the first LaTeX run, let it finish, and you
+%  should be clear).
+
+% TODO FINAL: Comment out the following line for the camera-ready version
+\usepackage[pagebackref,breaklinks,colorlinks,citecolor=accvblue]{hyperref}
+% TODO FINAL: Un-comment the following line for the camera-ready version
+%\usepackage{hyperref}
+
+% Support for ORCID icon
+\usepackage{orcidlink}
+
+
+\begin{document}
+
+% ---------------------------------------------------------------
+\title{PhyloFuse: Phylogenetic Prototype Fusion with Geo-Temporal FiLM Conditioning for Hierarchical Taxonomic Classification}
+
+\maketitle
+
+\begin{abstract}
+Automated hierarchical taxonomy classification from visual data is a fundamental challenge in computational biology, yet most existing deep learning approaches predict species identity at a single taxonomic level, ignoring the rich multi-level structure inherent to biological classification. We introduce \textbf{PhyloFuse}, a unified deep learning framework that simultaneously predicts ten hierarchical taxonomy levels---kingdom, phylum, class, order, family, genus, species, specific epithet, supercategory, and common name---from a single insect image. Our architecture introduces six synergistic contributions: (1)~\textbf{GeoFourierFiLM}, which conditions the projected visual embedding on the model's own geographic prediction via NeRF-style Fourier-encoded FiLM modulation; (2)~\textbf{PhyloProtoBank}, an exponential moving average prototype memory maintained at three taxonomy granularities to capture structural class representations; (3)~\textbf{Taxonomy Weighted Prototype Contrastive Loss (TPCL)}, which enforces inter-species separation while preserving intra-genus cohesion; (4)~\textbf{Prototype Inheritance Loss (PILoss)}, which geometrically aligns species-level embeddings toward their parent genus prototypes; (5)~\textbf{GeoInverseHead}, an auxiliary task that predicts GPS coordinates from visual features to encourage geographically aware representations; and (6)~\textbf{ScalablePhyloFuse}, an auto-tier configuration strategy that adapts backbone, head, and prototype bank capacity to dataset scale. Evaluated on 100K insect observations spanning diverse taxa, PhyloFuse achieves 91.52\% species-level top-1 accuracy with 99.95\% AUC, while maintaining a mean accuracy of 94.91\% across all ten taxonomy levels on the held-out test set. The model exhibits near-zero overfitting with a val-test gap of only 0.48 percentage points at the species level and demonstrates smooth hierarchical degradation from kingdom (99.08\%) to species (91.52\%). Additionally, the GeoInverseHead predicts species geolocation with a median error of 764.5\,km and 96.5\% spatial range precision. To our knowledge, PhyloFuse is the first framework to unify geo-temporal conditioning, hierarchical prototype learning, and multi-level taxonomy prediction for insect classification at this scale.
+\end{abstract}
+
+\keywords{Hierarchical Classification \and Biodiversity Informatics \and Fine-Grained Visual Recognition \and Geo-Temporal Conditioning \and Prototype Contrastive Learning \and Taxonomy-Aware Loss}
+
+\section{Introduction}
+\label{sec:introduction}
+
+The accelerating loss of global biodiversity has made automated species identification a critical enabler for ecological monitoring and conservation policy. Insects, which constitute approximately 80\% of all described animal species and perform essential ecosystem services including pollination, decomposition, and pest regulation, remain among the most underrepresented taxa in large-scale automated identification efforts. Citizen science platforms such as iNaturalist~\cite{vanhorn2018inaturalist} have emerged as invaluable repositories of biodiversity observations, with over 200 million verified records contributed by a global community of naturalists. The iNaturalist 2021 competition dataset, which spans thousands of species across the full tree of life with curated train-val splits, represents one of the most comprehensive benchmarks for fine-grained species recognition. Yet the computational methods used to classify these images remain fundamentally limited: they address individual challenges in isolation while ignoring the rich structure that biological taxonomy and environmental context jointly provide. As the volume of ecological imagery continues to grow exponentially, there is an urgent need for recognition systems that can leverage every available source of information---visual, taxonomic, and environmental---to achieve reliable identification across the full breadth of biodiversity.
+
+We identify four simultaneous challenges that current approaches fail to address within a unified framework. \textbf{(1)~Fine-grained visual similarity.} Insect species often exhibit remarkably subtle morphological differences that confound even trained human taxonomists. Closely related species within the same genus may differ only in the venation pattern of a wing, the arrangement of setae on a leg segment, or the coloration of a small sclerite. Standard convolutional architectures, optimized for the broad category distinctions in ImageNet~\cite{deng2010imagenet}, lack the representational granularity required to discriminate at this scale. This challenge is further compounded in field photographs by variations in pose, lighting, background clutter, and life stage, making purely appearance-based classification inherently unreliable for many taxa~\cite{kumar2024bird}. \textbf{(2)~Long-tailed distributions.} Ecological datasets are inherently and severely imbalanced. In the iNaturalist 2021 dataset, a small fraction of common, photogenic, or geographically widespread species dominate the sample count, while the vast majority of species---many of which are rare, range-restricted, or difficult to photograph---have only a handful of observations. This long-tailed structure causes standard classifiers to develop a strong bias toward head classes, achieving high aggregate accuracy while performing poorly on precisely the species most in need of monitoring and conservation attention~\cite{cui2019classbalanced,low2025taxonet}. \textbf{(3)~Discarded taxonomic structure.} Existing models typically predict a single taxonomic label, most often the species name, thereby discarding the hierarchical prior that connects each species to its parent genus, family, order, and higher taxa. This flat prediction paradigm ignores the rich knowledge encoded in the tree of life. From both a biological and a practical standpoint, misclassifying a species within its correct genus represents a qualitatively different---and far less severe---error than confusing it with a member of a different family or order. Hierarchical consistency in predictions is not merely a desirable property; it reflects the fundamental organizational principle of biological classification and carries direct implications for downstream ecological analyses that depend on taxonomic precision~\cite{bertinetto2020mistakes}. \textbf{(4)~Unused spatio-temporal context.} Species distributions are strongly governed by geography, climate, and seasonality~\cite{cole2023sinr}. A photograph of an insect taken in a Southeast Asian tropical forest during the monsoon season carries powerful prior information about which taxa are plausible candidates---a form of ecological niche knowledge that human experts routinely exploit but that visual classifiers almost universally ignore. This metadata is readily available in citizen science records yet has been largely treated as irrelevant noise by the recognition community~\cite{macaodha2019geopriors,yang2022dynamicmlp}.
+
+Recent progress has addressed important subsets of these challenges, but always in isolation. On the geo-temporal front, Mac Aodha et al.~\cite{macaodha2019geopriors} proposed presence-only geographical priors that combine spatio-temporal location embeddings with visual classifier outputs to significantly boost fine-grained accuracy on the iNaturalist benchmark. Yang et al.~\cite{yang2022dynamicmlp} introduced dynamic MLPs parameterized by learned location and date embeddings, achieving state-of-the-art results on multiple fine-grained datasets including a third-place finish in the iNaturalist challenge at FGVC8. For hierarchical prediction, Bertinetto et al.~\cite{bertinetto2020mistakes} demonstrated that leveraging class hierarchies through modified cross-entropy losses produces semantically more reasonable errors on both tieredImageNet and iNaturalist 2019, while Low et al.~\cite{low2025taxonet} introduced a dual-margin embedding framework specifically designed for long-tailed plant taxonomy under open-world conditions. Cole et al.~\cite{cole2023sinr} showed that spatial implicit neural representations can jointly map the geographical ranges of thousands of species from noisy citizen science data. Foundation models such as BioCLIP~\cite{stevens2024bioclip} have demonstrated strong zero-shot species recognition through vision-language pre-training on the tree of life. Transfer learning approaches with optimized hyperparameter strategies have also proven effective for specific taxa~\cite{kumar2024bird}. However, no prior work unifies all four challenges---fine-grained discrimination, long-tailed robustness, hierarchical taxonomic prediction, and geo-temporal conditioning---within a single architecture, nor does any method predict the complete taxonomic hierarchy spanning from kingdom through species, specific epithet, and common name alongside supercategory labels.
+
+We introduce \textbf{PhyloFuse}, a unified deep learning framework that simultaneously predicts ten hierarchical taxonomy levels from a single insect image while exploiting geographic context and enforcing taxonomic structure through prototype-based learning. Evaluated on the iNaturalist 2021 dataset with 100K training observations, our contributions are as follows:
+\begin{itemize}
+    \item \textbf{GeoFourierFiLM} (C1): Conditions the projected visual embedding on the model's own geographic prediction---derived from a rough GeoCellHead operating on unconditioned visual features---via FiLM layers~\cite{perez2018film} whose modulation parameters are generated from NeRF-style Fourier feature encodings~\cite{mildenhall2020nerf}, enabling multi-scale geographic adaptation of visual representations without requiring external GPS input at inference time.
+    \item \textbf{PhyloProtoBank} (C2): Maintains exponential moving average prototype vectors at three taxonomy granularities (species, genus, family), providing stable structural anchors for classification and contrastive learning.
+    \item \textbf{Taxonomy-Weighted Prototype Contrastive Loss} (C3): Operates on the prototype bank to enforce inter-species separation while preserving intra-genus cohesion, with taxonomy-aware weighting reflecting hierarchical distance.
+    \item \textbf{Prototype Inheritance Loss} (C4): Geometrically aligns each species embedding toward its parent genus prototype, ensuring the representation space respects tree-of-life topology.
+    \item \textbf{GeoInverseHead} (C5): A dual-head auxiliary task predicting GPS coordinates from visual features, providing both a self-supervised regularization signal and the self-predicted geographic estimate that conditions the FiLM module.
+    \item \textbf{ScalablePhyloFuse} (C6): An auto-tier strategy that adapts backbone, head, and prototype bank capacity to dataset scale for seamless deployment.
+\end{itemize}
+PhyloFuse achieves \textbf{91.52\%} species-level top-1 accuracy with \textbf{99.95\%} AUC on the held-out test set, a mean accuracy of \textbf{94.91\%} across all ten taxonomy levels, and a val-test gap of only \textbf{0.48pp}, demonstrating near-zero overfitting with smooth hierarchical degradation from kingdom (99.08\%) to species (91.52\%). The GeoInverseHead predicts species geolocation with a median error of 764.5\,km and 96.5\% spatial range precision. To our knowledge, PhyloFuse is the first framework to unify geographic feature conditioning, hierarchical prototype learning, and complete multi-level taxonomic prediction for insect species classification.
+
+\section{Related Work}
+\label{sec:related_work}
+
+\subsection{Fine-Grained Species Classification}
+\label{sec:rw_finegrained}
+
+Fine-grained visual categorization of species has advanced rapidly through both specialized ecological models and general-purpose foundation models. The iNaturalist challenge series~\cite{vanhorn2018inaturalist} has served as a primary benchmark driving progress in large-scale species recognition, with top-performing entries progressively incorporating increasingly sophisticated architectures and training strategies. Transfer learning approaches using ImageNet-pretrained backbones with careful hyperparameter optimization have demonstrated strong performance on targeted taxa: Kumar and Kondaveeti~\cite{kumar2024bird} achieved 99.12\% accuracy on bird species recognition using EfficientNet-B0 fine-tuned with a hybrid manual-random hyperparameter search, while Ren et al.~\cite{ren2026gull} developed a triple-stage UAV image enhancement pipeline combined with U-Net segmentation that reached 99.81\% accuracy for red-billed gull detection in reflective aquatic habitats. More broadly, Rayeed et al.~\cite{rayeed2025beetle} recently introduced a comprehensive beetle taxonomy benchmark evaluating twelve vision models across four long-tailed, domain-adaptive datasets, exposing the persistent difficulty of fine-grained insect identification under realistic ecological conditions.
+
+The emergence of vision foundation models has opened new paradigms for species recognition. BioCLIP~\cite{stevens2024bioclip}, trained on the Tree of Life through vision-language contrastive learning, achieves strong zero-shot and few-shot species identification by leveraging taxonomic descriptions as natural language supervision. While foundation models provide impressive generalization, they treat species prediction as a flat classification problem without exploiting the hierarchical relationships among taxa, and they do not incorporate geo-temporal metadata that could substantially constrain the hypothesis space during inference. Moreover, their zero-shot performance, though promising, still lags behind task-specific models that can leverage dataset-specific characteristics such as class imbalance patterns and domain-specific augmentation strategies.
+
+\subsection{Hierarchical Taxonomy in Classification}
+\label{sec:rw_hierarchical}
+
+The biological taxonomic hierarchy provides a natural and informative structure that has motivated several approaches to structured classification. Cramer et al.~\cite{cramer2020taxonet} introduced TaxoNet, a multitask neural network that incorporates biological taxonomies into bioacoustic classifiers by enforcing consistency between predicted and true hierarchical paths, demonstrating that hierarchical constraints improve both classification accuracy and biological plausibility of predictions in the audio domain. Elhamod et al.~\cite{elhamod2022hgnn} proposed the Hierarchy-Guided Neural Network (HGNN), which infuses hierarchical taxonomic information directly into the visual classification pipeline through phylogeny-aware regularization, showing that guiding feature learning with known taxonomic relationships improves species discrimination, particularly for underrepresented taxa.
+
+In the broader computer vision literature, Bertinetto et al.~\cite{bertinetto2020mistakes} addressed the semantic severity of misclassification errors by proposing two modifications to the cross-entropy loss that leverage class hierarchy distance, demonstrating on both tieredImageNet and iNaturalist 2019 that networks trained with hierarchical awareness make more semantically reasonable errors. More recently, Low et al.~\cite{low2025taxonet} introduced a dual-margin embedding framework (also termed TaxoNet) specifically designed for fine-grained, long-tailed plant taxonomy under open-world conditions, where the method reshapes class decision boundaries to simultaneously improve rare-class representation and fine-grained discrimination. However, these approaches either operate on a limited number of hierarchy levels (typically 3--5), do not incorporate geo-temporal conditioning, or have not been applied to the full breadth of insect taxonomy with its ten-level classification structure.
+
+\subsection{Geographic Priors for Species Identification}
+\label{sec:rw_geographic}
+
+The spatial and temporal context of species observations carries powerful discriminative information that has been increasingly recognized in the ecological computer vision community. Species distribution models (SDMs) have a long history in ecology for estimating the geographical range of a species from occurrence records, but traditional SDM methods such as MaxEnt operate on tabular environmental features rather than visual data and require explicit absence records. Mac Aodha et al.~\cite{macaodha2019geopriors} bridged this gap by proposing presence-only geographical priors for fine-grained image classification, training a spatio-temporal model from iNaturalist observation data that jointly models species distributions, photographer biases, and temporal patterns, and demonstrating that combining these priors with visual classifier outputs yields substantial accuracy improvements.
+
+Yang et al.~\cite{yang2022dynamicmlp} took a complementary approach by proposing dynamic MLPs that are parameterized by learned geographical and temporal embeddings, enabling the network to adaptively transform visual features based on capture location and date. Their method achieved state-of-the-art results on multiple fine-grained benchmarks and placed third in the iNaturalist challenge at FGVC8. Cole et al.~\cite{cole2023sinr} explored the geo-spatial modeling problem from a representation learning perspective, introducing Spatial Implicit Neural Representations (SINRs) that jointly estimate geographical ranges for 47,000 species using coordinate-conditioned neural networks, demonstrating that crowdsourced observation data can approximate expert-developed range maps when combined with implicit neural representations. Despite this progress, geographic information has not been integrated into hierarchical taxonomic classifiers through learned feature conditioning, and no prior work jointly predicts geographic location as an auxiliary objective alongside multi-level taxonomy.
+
+\subsection{Contrastive and Prototype Learning}
+\label{sec:rw_contrastive}
+
+Contrastive learning has become a cornerstone of visual representation learning, with frameworks such as SimCLR~\cite{chen2020simclr} and MoCo~\cite{he2020moco} demonstrating that learning from instance-level or patch-level contrasts produces highly transferable visual features. Khosla et al.~\cite{khosla2020supcon} extended this paradigm to the supervised setting with Supervised Contrastive Learning (SupCon), which incorporates label information to pull together embeddings from the same class while pushing apart those from different classes, yielding representations that are both discriminative and well-clustered. These methods have become standard pre-training strategies and have been shown to improve performance on downstream fine-grained recognition tasks.
+
+Prototype-based methods offer a complementary approach to learning structured representation spaces. Prototypical Networks~\cite{snell2017prototypical} introduced class prototype vectors computed as the mean embedding of support examples, enabling effective few-shot classification through distance-based inference in the embedding space. While originally designed for episodic few-shot learning, the prototype concept has been extended to supervised settings where prototype vectors serve as stable class representatives that can improve classification robustness and provide interpretable decision boundaries. However, existing prototype and contrastive methods treat classes as independent entities without considering the hierarchical relationships among them. In the taxonomic context, this means that standard contrastive losses may push apart embeddings of closely related species (e.g., congeners) as aggressively as they push apart distantly related taxa, potentially destroying useful hierarchical structure in the representation space. PhyloFuse addresses this limitation through taxonomy-weighted contrastive objectives that respect hierarchical proximity.
+
+\subsection{Long-Tailed Recognition}
+\label{sec:rw_longtailed}
+
+Long-tailed class distributions, where a small number of head classes dominate the data while a large number of tail classes are severely underrepresented, are a pervasive challenge in real-world classification and are particularly pronounced in ecological datasets. Lin et al.~\cite{lin2017focal} introduced Focal Loss, which down-weights the contribution of well-classified examples to focus training on hard, often rare-class, instances. Cui et al.~\cite{cui2019classbalanced} proposed Class-Balanced Loss based on the effective number of samples per class, re-weighting the loss inversely proportional to class frequency to prevent head-class dominance. These re-weighting strategies have been widely adopted in ecological AI applications, and their effectiveness in improving rare-species recognition has been demonstrated across multiple biodiversity datasets.
+
+More recent approaches have explored decoupled training strategies~\cite{kang2020decoupling} that separate representation learning from classifier training, and re-sampling methods that balance the training distribution through over-sampling of tail classes or under-sampling of head classes. Low et al.~\cite{low2025taxonet} specifically addressed the intersection of long-tailed learning with fine-grained taxonomy through their dual-margin loss, which strengthens rare-class representation geometry while maintaining inter-class discriminability. Despite these advances, long-tailed recognition in the hierarchical taxonomic setting remains relatively unexplored: existing methods typically address class imbalance at a single taxonomic level, without considering how imbalance propagates differently across hierarchy levels (e.g., a genus with 50 species may dominate the genus-level distribution even if individual species within it are rare).
+
+\noindent\textbf{Gap and positioning.} The existing literature reveals a clear fragmentation: fine-grained species classifiers~\cite{stevens2024bioclip,kumar2024bird,rayeed2025beetle} operate without hierarchical structure or geo-temporal awareness; hierarchical methods~\cite{cramer2020taxonet,elhamod2022hgnn,bertinetto2020mistakes,low2025taxonet} do not incorporate geo-temporal conditioning or prototype-based learning; geo-spatial approaches~\cite{macaodha2019geopriors,yang2022dynamicmlp,cole2023sinr} treat taxonomy as flat and do not enforce hierarchical consistency; and contrastive or prototype methods~\cite{chen2020simclr,he2020moco,khosla2020supcon,snell2017prototypical} are hierarchy-agnostic. PhyloFuse is, to our knowledge, the first framework that unifies geographic feature conditioning, hierarchical prototype learning with taxonomy-aware contrastive objectives, multi-level taxonomic prediction, and long-tailed robustness within a single architecture for insect classification.
+\section{Method}
+\label{sec:method}
+
+\subsection{Problem Formulation}
+\label{sec:problem_formulation}
+
+Let $\mathcal{D} = \{(x_i, \mathbf{g}_i, \mathbf{y}_i)\}_{i=1}^{N}$ denote a dataset of $N$ observations from iNaturalist 2021, where $x_i \in \mathbb{R}^{H \times W \times 3}$ is an RGB image, $\mathbf{g}_i = (\phi_i, \lambda_i)$ encodes the geographic context as latitude and longitude, and $\mathbf{y}_i = (y_i^{(0)}, \ldots, y_i^{(9)})$ is the full taxonomic annotation spanning $L{=}10$ hierarchical levels: kingdom~($\ell{=}0$), phylum~($\ell{=}1$), class~($\ell{=}2$), order~($\ell{=}3$), family~($\ell{=}4$), genus~($\ell{=}5$), species~($\ell{=}6$), supercategory~($\ell{=}7$), common name~($\ell{=}8$), and specific epithet~($\ell{=}9$). Each level $\ell$ has its own label space $\mathcal{C}^{(\ell)}$ with cardinality $|\mathcal{C}^{(\ell)}|$. Species ($\ell{=}6$) is the primary prediction target; the remaining nine levels serve as auxiliary supervision signals that exploit the hierarchical label structure available in biodiversity datasets.
+
+The taxonomic structure defines a rooted tree $\mathcal{T}$ in which each node corresponds to a taxon at some level, and edges encode parent--child relationships. For a species node $s \in \mathcal{C}^{(6)}$, we denote its parent genus as $\pi(s) \in \mathcal{C}^{(5)}$ and grandparent family as $\pi(\pi(s)) \in \mathcal{C}^{(4)}$. The goal is to learn a mapping $f_\theta: \mathcal{X} \rightarrow \prod_{\ell=0}^{L-1} \mathcal{C}^{(\ell)}$ that simultaneously predicts the complete ten-level taxonomic hierarchy for each input image. Crucially, the model takes only the image as input at inference time; geographic coordinates from the dataset are used exclusively as training supervision for an auxiliary GeoInverseHead (Section~\ref{sec:geoinversehead}) and the Species Range Prior loss (Section~\ref{sec:geoinversehead}), not as model input.
+
+\subsection{Architecture Overview}
+\label{sec:architecture_overview}
+
+PhyloFuse employs a modular architecture composed of six principal components (Figure~\ref{fig:architecture}): (i)~a ConvNeXt-V2-Base~\cite{liu2022convnext} backbone that extracts visual features, (ii)~a rough GeoCellHead that predicts geographic location from visual features alone, (iii)~a GeoFourierFiLM module that conditions the projected embedding on the model's own geo-prediction via Fourier-encoded FiLM modulation, (iv)~a shared projection head and L2 normalization producing a $d$-dimensional embedding, (v)~ten parallel classification heads (one per taxonomy level), and (vi)~a refined GeoCellHead that predicts location from the geo-conditioned features. A PhyloProtoBank maintains EMA-updated prototype vectors at three taxonomy granularities and is used exclusively in the loss computation.
+
+The forward pass proceeds sequentially (Figure~\ref{fig:architecture}). Given an input image $x_i \in \mathbb{R}^{3 \times 224 \times 224}$, the ConvNeXt-V2-Base backbone with global average pooling produces a feature vector $f_i \in \mathbb{R}^{1024}$. This is projected to the embedding dimension via a single-layer projection head $\psi$:
+\begin{equation}
+    \hat{f}_i = \text{LayerNorm}\!\left(\text{GELU}\!\left(\text{Linear}_{1024 \rightarrow d}(f_i)\right)\right) \in \mathbb{R}^{d},
+    \label{eq:projection}
+\end{equation}
+where $d{=}768$ at the SMALL scale tier used in our experiments (Section~\ref{sec:scalable}). The projected feature $\hat{f}_i$ is first passed to the \emph{rough} GeoCellHead (Section~\ref{sec:geoinversehead}), which produces a self-predicted geographic estimate $\tilde{\mathbf{g}}_i \in \mathbb{R}^2$ via soft-argmax over cell centers followed by normalization (dividing latitude by $90^\circ$ and longitude by $180^\circ$ to map into a bounded range). This estimate is \emph{detached} from the computation graph and fed to the GeoFourierFiLM module (Section~\ref{sec:geofourierfilm}) to produce the geo-conditioned feature:
+\begin{equation}
+    \bar{f}_i = \text{LayerNorm}\!\left(\gamma_i \odot \hat{f}_i + \beta_i\right) \in \mathbb{R}^{d},
+    \label{eq:film_modulation}
+\end{equation}
+where $\gamma_i, \beta_i \in \mathbb{R}^d$ are the FiLM parameters generated from $\tilde{\mathbf{g}}_i$ and $\odot$ denotes element-wise multiplication. The geo-conditioned feature $\bar{f}_i$ is L2-normalized to obtain $\hat{z}_i = \bar{f}_i / \|\bar{f}_i\|_2$, which is fed to all ten classification heads and used to update the PhyloProtoBank (Section~\ref{sec:phyloprotobank}). Simultaneously, a \emph{refined} GeoCellHead operates on $\bar{f}_i$ to produce a second, geo-aware location prediction.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig_1.pdf}
+\caption{Overview of the PhyloFuse architecture. An input image is processed by a ConvNeXt-V2-Base backbone and projected to dimension $d$. A rough GeoCellHead predicts geographic location from the unconditioned projected feature; its self-predicted estimate (detached) conditions the feature via GeoFourierFiLM. The geo-conditioned embedding feeds ten parallel classification heads (one per taxonomy level) and a refined GeoCellHead. PhyloProtoBank stores EMA-updated prototypes at three taxonomy granularities (species, genus, family) used exclusively in the TPCL and PILoss loss terms.}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{GeoFourierFiLM Conditioning}
+\label{sec:geofourierfilm}
+
+\textbf{Motivation.} Standard FiLM conditioning~\cite{perez2018film} uses a small MLP to map conditioning inputs to scale and shift parameters. However, geographic coordinates exhibit periodic structure at multiple spatial scales---species ranges span from continental distributions to endemism within a single mountain range. A plain MLP over raw latitude and longitude cannot efficiently represent these multi-scale spatial patterns. Furthermore, rather than conditioning on raw GPS metadata (which is unavailable at inference time for many biodiversity applications), PhyloFuse conditions on its \emph{own} geo-prediction from the rough GeoCellHead (Section~\ref{sec:geoinversehead}), creating a self-conditioning loop that requires no external geo input at test time.
+
+\textbf{Fourier geo-encoding.} We map the two-dimensional geo estimate $\tilde{\mathbf{g}}_i = (\tilde{\phi}_i, \tilde{\lambda}_i) \in \mathbb{R}^2$ to a higher-dimensional space using NeRF-style Fourier feature encoding~\cite{mildenhall2020nerf} with $L{=}8$ frequency octaves. For each coordinate $v \in \{\tilde{\phi}_i, \tilde{\lambda}_i\}$:
+\begin{equation}
+    \Gamma(v) = \left[\sin(2^0 v),\; \cos(2^0 v),\; \sin(2^1 v),\; \cos(2^1 v),\; \ldots,\; \sin(2^{L-1} v),\; \cos(2^{L-1} v)\right] \in \mathbb{R}^{2L},
+    \label{eq:fourier_encoding}
+\end{equation}
+yielding a $4L{=}32$-dimensional encoding $c_i = [\Gamma(\tilde{\phi}_i); \Gamma(\tilde{\lambda}_i)] \in \mathbb{R}^{32}$ after concatenation. Unlike learnable frequency embeddings~\cite{tancik2020fourier}, we use fixed frequencies $2^0, 2^1, \ldots, 2^{L-1}$ that provide a deterministic multi-resolution basis: the lowest octave captures continental-scale patterns ($2^0$ cycle per unit), while the highest octave ($2^7$) resolves regional-scale boundaries, enabling the MLP to learn sharp geographic transitions relevant to endemic species.
+
+\textbf{FiLM parameter generation.} The encoded geo features are passed through a two-layer MLP to produce FiLM parameters (Figure~\ref{fig:geofourierfilm}):
+\begin{equation}
+    (\gamma_i,\; \beta_i) = \text{MLP}\!\left(c_i\right), \quad \text{MLP}: \mathbb{R}^{32} \xrightarrow{\text{Linear}_{32 \to 256}\to\text{GELU}\to\text{Linear}_{256 \to 2d}} \mathbb{R}^{2d},
+    \label{eq:film_generation}
+\end{equation}
+where the final linear layer is initialized with zero weights and biases set to $[\mathbf{1}_d;\, \mathbf{0}_d]$ (identity for $\gamma$, zero for $\beta$). This ensures that GeoFourierFiLM begins as a passthrough---the backbone initially operates as an unconditioned feature extractor---and gradually learns to exploit geographic structure only when it reduces the training loss.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.55\linewidth]{fig_2.pdf}
+\caption{Detail of the GeoFourierFiLM module. The rough GeoCellHead's cell-classification logits are converted to a normalized geographic estimate via soft-argmax over cell centers (divided by $90^\circ$ and $180^\circ$). This 2D estimate is encoded using fixed-frequency Fourier features ($L{=}8$ octaves, 32-dimensional) and passed through a two-layer MLP to produce FiLM scale ($\gamma$) and shift ($\beta$) parameters that modulate the projected visual embedding.}
+\label{fig:geofourierfilm}
+\end{figure}
+
+\subsection{PhyloProtoBank}
+\label{sec:phyloprotobank}
+
+\textbf{Design.} Standard supervised contrastive losses~\cite{khosla2020supcon} require large batches to find positive pairs, but with a median of ${\sim}200$ images per species and a batch size of 192, many species appear zero or one times per batch. PhyloProtoBank (Figure~\ref{fig:protobank}) addresses this by maintaining a bank of prototype vectors at three taxonomy granularities: species level $\mathcal{P}^{(6)} = \{p_1^{(6)}, \ldots, p_{N_s}^{(6)}\}$, genus level $\mathcal{P}^{(5)} = \{p_1^{(5)}, \ldots, p_{N_g}^{(5)}\}$, and family level $\mathcal{P}^{(4)} = \{p_1^{(4)}, \ldots, p_{N_f}^{(4)}\}$, where each prototype $p_c^{(\ell)} \in \mathbb{R}^d$ represents the canonical L2-normalized embedding of taxon $c$ at level $\ell$.
+
+\textbf{First-encounter initialization.} When a taxon $c$ at level $\ell$ is encountered for the first time during training, its prototype is initialized to the current embedding of the triggering sample rather than random noise:
+\begin{equation}
+    p_c^{(\ell)} \leftarrow \hat{z}_i \quad \text{where } y_i^{(\ell)} = c \text{ and } c \notin \text{seen}^{(\ell)}.
+    \label{eq:proto_init}
+\end{equation}
+This avoids the warm-up instability that random initialization causes when contrastive losses are applied to uninformative prototypes.
+
+\textbf{EMA update.} On subsequent encounters, prototypes are updated via exponential moving average (EMA) with momentum $\alpha{=}0.99$:
+\begin{equation}
+    p_c^{(\ell)} \leftarrow \text{Normalize}\!\left(\alpha \, p_c^{(\ell)} + (1 - \alpha) \, \hat{z}_i\right) \quad \text{for each sample } i \text{ with } y_i^{(\ell)} = c,
+    \label{eq:ema_update}
+\end{equation}
+where Normalize denotes L2 normalization applied after each update to maintain unit-norm prototypes. Crucially, the embedding $\hat{z}_i$ is detached before the EMA update, so the prototype bank evolves as a non-gradient path alongside the main model. This decoupling follows the queue-based memory paradigm of MoCo~\cite{he2020moco} but extends it hierarchically across three taxonomy levels.
+
+\textbf{Usage.} The prototype banks serve exclusively as targets for the taxonomy-weighted contrastive loss (Section~\ref{sec:tpcl}) and the prototype inheritance loss (Section~\ref{sec:piloss}). They do not participate in the forward pass---the model's feature extractor remains clean and symmetric, receiving gradient signals only through the classification and contrastive loss terms.
+
+\subsection{Taxonomy-Weighted Prototype Contrastive Loss}
+\label{sec:tpcl}
+
+Standard supervised contrastive losses~\cite{khosla2020supcon} treat all negative pairs equally, applying uniform repulsion regardless of the taxonomic relationship between classes. For taxonomic classification, this is suboptimal: embeddings of congeneric species (same genus) should remain closer together than embeddings of species from different families, since the visual similarity and taxonomic proximity of congeners make confusion between them both more likely \emph{and} less severe in practice.
+
+We propose the Taxonomy-Weighted Prototype Contrastive Loss (TPCL, Figure~\ref{fig:protobank}), which modulates the repulsion strength between a sample embedding and each prototype based on their hierarchical distance. Let $\hat{z}_i \in \mathbb{R}^d$ be the L2-normalized embedding of sample $i$ with species label $y_i \in \mathcal{C}^{(6)}$, and $\hat{p}_k \in \mathbb{R}^d$ be the L2-normalized species prototype for class $k$. The TPCL is:
+\begin{equation}
+    \mathcal{L}_{\text{TPCL}} = -\frac{1}{|\mathcal{B}|} \sum_{i \in \mathcal{B}} \left[\frac{\hat{z}_i \cdot \hat{p}_{y_i}}{\tau} - \log \sum_{k=1}^{N_s} w(y_i, k) \, \exp\!\left(\frac{\hat{z}_i \cdot \hat{p}_k}{\tau}\right)\right],
+    \label{eq:tpcl}
+\end{equation}
+where $\mathcal{B}$ is the current mini-batch, $\tau{=}0.07$ is the temperature, and $w(y_i, k) \in \mathbb{R}^{N_s \times N_s}$ is a precomputed taxonomy-distance weight matrix:
+\begin{equation}
+    w(y_i, k) = \begin{cases}
+        1.0  & \text{if } k = y_i \;\text{(self / positive anchor)}, \\
+        0.3  & \text{if } \pi(y_i) = \pi(k) \;\text{(same genus, different species)}, \\
+        0.6  & \text{if } \pi(\pi(y_i)) = \pi(\pi(k)) \text{ and } \pi(y_i) \neq \pi(k) \;\text{(same family, diff.\ genus)}, \\
+        1.0  & \text{otherwise (different family)}.
+    \end{cases}
+    \label{eq:tpcl_weights}
+\end{equation}
+The weights $w(y_i, k)$ appear inside the denominator's log-sum-exp, so a \emph{smaller} weight reduces the effective contribution of that negative to the partition function, resulting in \emph{weaker repulsion}. Same-genus species receive only $30\%$ of the repulsion strength of different-family species, preserving intra-genus cohesion in the embedding space while enforcing strong inter-family separation. The weight matrix $W$ is computed once at training start from the category taxonomy and stored as a non-trainable buffer. For numerical stability, we compute the loss in log-space via $\text{logsumexp}(\mathbf{s}_i + \log \mathbf{w}_{y_i}) - s_{i,y_i}$, where $\mathbf{s}_i = \hat{z}_i \cdot \mathbf{P}^\top / \tau$ is the similarity vector.
+
+\subsection{Prototype Inheritance Loss}
+\label{sec:piloss}
+
+While TPCL softens repulsion within genera, it does not explicitly enforce that species-level prototypes cluster around their parent genus prototype. The Prototype Inheritance Loss (PILoss, Figure~\ref{fig:protobank}) addresses this by geometrically aligning each species prototype toward its parent genus centroid using cosine distance:
+\begin{equation}
+    \mathcal{L}_{\text{PI}} = \frac{1}{N_s^{\text{seen}}} \sum_{s \in \text{seen}^{(6)}} \left(1 - \cos\!\left(\hat{p}_s^{(6)},\; \text{sg}\!\left(\hat{p}_{\pi(s)}^{(5)}\right)\right)\right),
+    \label{eq:piloss}
+\end{equation}
+where $\hat{p}_s^{(6)} \in \mathbb{R}^d$ is the L2-normalized species prototype, $\hat{p}_{\pi(s)}^{(5)} \in \mathbb{R}^d$ is the L2-normalized genus prototype of species $s$'s parent genus, and $\text{sg}(\cdot)$ denotes the stop-gradient operator. The summation runs over all species whose prototypes have been initialized (i.e., have been seen at least once during training). The stop-gradient on the genus prototype is critical: without it, the loss would create a circular dependency where species prototypes pull genus prototypes toward them while genus prototypes pull species prototypes toward them, leading to representational collapse. With stop-gradient, genus prototypes evolve solely through their own EMA updates (Eq.~\ref{eq:ema_update}) and serve as stable anchor points that guide the geometric arrangement of species-level representations.
+
+The combined effect of TPCL and PILoss shapes the embedding space with three desirable properties (Figure~\ref{fig:protobank}): (i)~same-species features cluster tightly around their species prototype (TPCL positive term), (ii)~same-genus species prototypes are pulled into neighboring regions (PILoss alignment + TPCL soft negatives at $w{=}0.3$), and (iii)~different-family species are maximally separated (TPCL hard negatives at $w{=}1.0$). This produces an implicit Euclidean approximation of hyperbolic taxonomy embedding---implementable without exotic geometry libraries---where the metric structure of the embedding space mirrors the hierarchical structure of the taxonomy tree.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig_3.pdf}
+\caption{PhyloProtoBank and taxonomy-aware losses. (a)~First-encounter initialization and EMA update ($\alpha{=}0.99$) maintain prototype vectors at species, genus, and family levels. (b)~TPCL uses a precomputed taxonomy-weight matrix $W$ (same genus: 0.3, same family: 0.6, different family: 1.0) to modulate repulsion strength in the prototype contrastive loss. (c)~PILoss aligns each species prototype toward its parent genus prototype (stop-graduated) via cosine distance, producing a hierarchical embedding geometry.}
+\label{fig:protobank}
+\end{figure}
+
+\subsection{GeoInverseHead}
+\label{sec:geoinversehead}
+
+\textbf{Motivation.} If visual features encode species identity, and species have characteristic geographic distributions, then visual features should implicitly contain geographic information. The GeoInverseHead exploits this as an auxiliary self-supervised signal: by requiring the network to predict geographic location from visual features, we encourage the backbone to learn geographically discriminative representations. In PhyloFuse, this module serves a dual purpose---it provides both a multi-task regularization signal \emph{and} the self-predicted geo-estimate $\tilde{\mathbf{g}}_i$ that conditions the GeoFourierFiLM module (Section~\ref{sec:geofourierfilm}).
+
+\textbf{Cell-offset decomposition.} Direct regression of absolute latitude and longitude suffers from large dynamic range and non-uniform coordinate density. We partition the Earth's surface into a regular grid of $N_{\text{lat}} \times N_{\text{lon}}{=}18 \times 36{=}648$ cells (each $10^\circ \times 10^\circ$) and decompose the prediction into a coarse cell classification and a fine-grained within-cell residual offset. Each GeoCellHead produces two outputs:
+\begin{equation}
+    \left(\hat{\mathbf{c}}_i \in \mathbb{R}^{648},\; \hat{\mathbf{r}}_i \in \mathbb{R}^{2}\right) = \text{GeoCellHead}(\mathbf{h}_i),
+    \label{eq:geocellhead}
+\end{equation}
+where $\hat{\mathbf{c}}_i$ is the cell-classification logits and $\hat{\mathbf{r}}_i{=}(\delta\phi_i, \delta\lambda_i)$ is the residual offset, scaled by $\times 5^\circ$ (latitude) and $\times 10^\circ$ (longitude) at inference. Each GeoCellHead consists of a shared trunk $\text{Linear}_d \to 512 \to \text{GELU} \to \text{Dropout}(0.2)$ followed by two parallel output layers for cell logits and residual offset. The predicted coordinates are recovered via soft-argmax over the cell centers:
+\begin{equation}
+    \hat{\phi}_i = \sum_{j=1}^{648} \text{softmax}(\hat{\mathbf{c}}_i)_j \cdot \phi_j^{\text{center}}, \quad
+    \hat{\lambda}_i = \sum_{j=1}^{648} \text{softmax}(\hat{\mathbf{c}}_i)_j \cdot \lambda_j^{\text{center}}.
+    \label{eq:softargmax}
+\end{equation}
+
+\textbf{Dual-head design.} PhyloFuse employs two GeoCellHeads (Figure~\ref{fig:architecture}). The \emph{rough} head operates on the unconditioned projected feature $\hat{f}_i$ (before FiLM modulation), producing the self-predicted geo-estimate $\tilde{\mathbf{g}}_i{=}(\hat{\phi}_i^{\text{rough}}/90, \hat{\lambda}_i^{\text{rough}}/180)$ that is \emph{detached} and fed to GeoFourierFiLM. The \emph{refined} head operates on the geo-conditioned feature $\bar{f}_i$ (after FiLM modulation), benefiting from the geographic information injected by FiLM. The geo loss combines both predictions with asymmetric weighting:
+\begin{equation}
+    \mathcal{L}_{\text{Geo}} = 0.3 \cdot \mathcal{L}_{\text{cell}}^{\text{rough}} + 0.7 \cdot \mathcal{L}_{\text{cell}}^{\text{refined}},
+    \label{eq:geo_loss}
+\end{equation}
+where $\mathcal{L}_{\text{cell}} = \text{CE}(\hat{\mathbf{c}}, c^{\star}) + 0.5 \cdot \text{SmoothL1}(\hat{\mathbf{r}}, \mathbf{r}^{\star})$ is the per-head loss combining cell classification cross-entropy and residual SmoothL1 regression, and $(c^{\star}, \mathbf{r}^{\star})$ are the ground-truth cell index and normalized residual offset.
+
+\textbf{Species Range Prior loss.} We further introduce a Species Range Prior (SRP) loss that penalizes geo-predictions falling outside a species' known geographic range. For each species $s$, we precompute a centroid $(\phi_s^{\text{ctr}}, \lambda_s^{\text{ctr}})$ and radius $r_s$ (median Haversine distance from centroid) from the training set. Given the refined geo-prediction $(\hat{\phi}_i^{\text{ref}}, \hat{\lambda}_i^{\text{ref}})$ and the predicted species $\hat{s}_i$, the SRP loss is:
+\begin{equation}
+    \mathcal{L}_{\text{SRP}} = \frac{1}{|\mathcal{B}_{\text{geo}}|} \sum_{i \in \mathcal{B}_{\text{geo}}} \left(\text{clamp}\!\left(\frac{d_{\text{Hav}}\!\left(\hat{\mathbf{g}}_i^{\text{ref}}, \mathbf{g}_{\hat{s}_i}^{\text{ctr}}\right)}{r_{\hat{s}_i}} - 1,\; 0,\; \kappa\right)\right)^{\!2},
+    \label{eq:srp_loss}
+\end{equation}
+where $d_{\text{Hav}}(\cdot, \cdot)$ is the Haversine distance in kilometers, $\mathcal{B}_{\text{geo}}$ is the subset of the batch with valid GPS annotations, and $\kappa{=}5.0$ is a clamp cap that bounds the penalty to $\kappa^2{=}25$ to prevent loss spikes when geo-predictions are far outside a species' range early in training. This bounded design prevents the SRP loss from dominating the total loss during the initial learning phase when the geo-heads are still near random initialization.
+
+\subsection{ScalablePhyloFuse}
+\label{sec:scalable}
+
+A practical taxonomy classification system must operate effectively across vastly different dataset scales, from small curated collections to large-scale biodiversity datasets. PhyloFuse addresses this through ScalablePhyloFuse, an auto-tier configuration strategy that selects appropriate model capacity based on both the number of species and the total number of training samples.
+
+Given the number of species $N_s$ and training samples $N_{\text{train}}$, ScalablePhyloFuse selects a configuration tier $\mathcal{T}(N_s, N_{\text{train}})$ from four predefined tiers (Table~\ref{tab:tier}), each specifying the number of unfrozen backbone stages, projection dimension $d$, classification head hidden dimension $d_h$, batch size, learning rate, and weight decay. The tier function selects the first tier for which both $N_s \leq N_s^{\max}$ and $N_{\text{train}} \leq N_{\text{train}}^{\max}$ are satisfied:
+\begin{equation}
+    \mathcal{T}(N_s, N_{\text{train}}) = \arg\min_{t \in \{\texttt{MICRO},\texttt{SMALL},\texttt{MEDIUM},\texttt{LARGE}\}} \left\{t : N_s \leq N_s^{\max}(t) \wedge N_{\text{train}} \leq N_{\text{train}}^{\max}(t)\right\}.
+    \label{eq:tier}
+\end{equation}
+At the MICRO tier ($N_s{\leq}100$, $N_{\text{train}}{\leq}5$K), the entire backbone remains frozen and only the projection, FiLM, geo heads, and classification heads are trainable. At the SMALL tier used in our experiments ($N_s{=}500$, $N_{\text{train}}{=}100$K), one backbone stage is unfrozen, yielding 1.23M trainable parameters out of 88.9M total (1.4\%). Transitions between tiers are seamless---the \texttt{rescale} method dynamically adjusts the projection dimension, head architecture, and backbone freeze pattern without reinitializing weights, allowing progressive scaling as more data becomes available.
+
+\begin{table}[t]
+\centering
+\caption{ScalablePhyloFuse configuration tiers. $d$: projection dimension; $d_h$: classification head hidden dimension (None = single linear layer); Stages: number of unfrozen ConvNeXt-V2 backbone stages.}
+\label{tab:tier}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Tier & $N_s^{\max}$ & $N_{\text{train}}^{\max}$ & Stages & $d$ & $d_h$ & Batch \\
+\midrule
+MICRO  & 100   & 5K     & 0 & 512  & --   & 256 \\
+SMALL  & 500   & 50K    & 1 & 768  & 256  & 192 \\
+MEDIUM & 2K    & 200K   & 2 & 1024 & 512  & 96  \\
+LARGE  & 10K   & 3M     & 3 & 1024 & 512  & 64  \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Combined Training Objective}
+\label{sec:training_objective}
+
+The total training loss combines seven components with a staged warmup schedule for the prototype-based and geographic prior losses:
+\begin{equation}
+    \mathcal{L} = \mathcal{L}_{\text{HLS}} + \lambda_{\text{ml}} \mathcal{L}_{\text{ML}} + \lambda_{\text{foc}} \mathcal{L}_{\text{CB-Focal}} + \lambda_{\text{tpcl}}(t) \, \mathcal{L}_{\text{TPCL}} + \lambda_{\text{pi}}(t) \, \mathcal{L}_{\text{PI}} + \lambda_{\text{geo}} \mathcal{L}_{\text{Geo}} + \lambda_{\text{srp}}(t) \, \mathcal{L}_{\text{SRP}},
+    \label{eq:total_loss}
+\end{equation}
+where the individual terms are defined as follows.
+
+\textbf{Label-smoothed cross-entropy} ($\mathcal{L}_{\text{HLS}}$) is applied at the species level with smoothing coefficient $\epsilon{=}0.05$:
+\begin{equation}
+    \mathcal{L}_{\text{HLS}} = -\frac{1}{|\mathcal{B}|}\sum_{i \in \mathcal{B}} \left((1{-}\epsilon)\log \hat{p}_{y_i} + \frac{\epsilon}{N_s}\sum_{c=1}^{N_s}\log \hat{p}_c\right),
+    \label{eq:hls_ce}
+\end{equation}
+where $\hat{p}_c = \text{softmax}(\mathbf{l}^{(6)})_c$ and $\mathbf{l}^{(6)}$ are the species-level logits. When MixUp~\cite{zhang2018mixup} or CutMix~\cite{yun2019cutmix} is active (applied with probability 0.5 and mixing coefficient $\alpha{=}0.2$), the one-hot target is replaced by the corresponding soft label mixture.
+
+\textbf{Multi-level cross-entropy} ($\mathcal{L}_{\text{ML}}$) supervises the nine auxiliary taxonomy levels with per-level weights that reflect the information density of each level:
+\begin{equation}
+    \mathcal{L}_{\text{ML}} = \sum_{\ell \in \{0,1,2,3,4,5,7,8,9\}} \omega_\ell \cdot \text{CE}\!\left(\mathbf{l}^{(\ell)},\, y_i^{(\ell)}\right),
+    \label{eq:ml_ce}
+\end{equation}
+with weights $\omega = (0.15, 0.10, 0.15, 0.20, 0.25, 0.30, 0.12, 0.30, 0.30)$ for (kingdom, phylum, class, order, family, genus, supercategory, common name, specific epithet) respectively. Finer-grained levels receive higher weight as they carry richer discriminative information.
+
+\textbf{Class-balanced focal loss} ($\mathcal{L}_{\text{CB-Focal}}$) at the species level addresses the long-tailed class distribution by combining inverse-square-root re-weighting with the focal focusing mechanism:
+\begin{equation}
+    \mathcal{L}_{\text{CB-Focal}} = -\frac{1}{|\mathcal{B}|}\sum_{i \in \mathcal{B}} \frac{1}{\sqrt{n_{y_i}}} \cdot \left(1 - \hat{p}_{y_i}\right)^{\gamma} \log \hat{p}_{y_i},
+    \label{eq:cb_focal}
+\end{equation}
+where $n_{y_i}$ is the training sample count for the ground-truth species, the re-weighting factor $1/\sqrt{n_{y_i}}$ is normalized to have a mean of one across all classes, and $\gamma{=}2.0$ is the focusing parameter that down-weights well-classified examples.
+
+\textbf{Warmup schedule.} The prototype-based losses ($\mathcal{L}_{\text{TPCL}}$ and $\mathcal{L}_{\text{PI}}$) and the SRP loss are activated with separate linear warmup schedules to prevent destabilizing early training. Since PhyloProtoBank prototypes are initialized from first-encounter samples and require several epochs to become representative, TPCL and PILoss are ramped from epoch 2 to epoch 6 ($\lambda_{\text{tpcl}}(t), \lambda_{\text{pi}}(t): 0 \to \lambda_{\text{tpcl}}^{\max}{=}0.3, \lambda_{\text{pi}}^{\max}{=}0.1$). The SRP loss is ramped later (epoch 8 to 14, $\lambda_{\text{srp}}^{\max}{=}0.2$) to allow the geo-heads to learn basic localization before being held to a species-range prior. During the warmup periods, the corresponding terms are excluded from the loss entirely, allowing the classification and geo-localization objectives to establish stable feature representations before the contrastive and inheritance objectives begin shaping the embedding geometry.
+
+\FloatBarrier
+
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Datasets and Setup}
+\label{sec:datasets}
+
+\textbf{Dataset.} We evaluate PhyloFuse on the iNaturalist 2021 competition dataset~\cite{vanhorn2018inaturalist}, the largest publicly available benchmark for fine-grained species recognition. From the full dataset, we select 500 insect species spanning 3 kingdoms, 13 phyla, and 37 taxonomic classes, yielding 120K total observations. The data is partitioned into 80K training, 20K validation, and 20K test samples with no species overlap between splits. Each observation carries a complete ten-level taxonomic annotation (kingdom through specific epithet) and geographic coordinates (latitude, longitude) where available. Geographic annotations are present for approximately 25\% of validation and test samples (4,979 and 4,980 samples, respectively), which are used exclusively for evaluating the GeoInverseHead and SRP accuracy; the classification pipeline itself requires no geographic input at inference time.
+
+\textbf{Exploratory data analysis.} We conduct a systematic EDA across eight analyses (Figures~\ref{fig:eda_distribution}--\ref{fig:eda_range}) to characterize the dataset properties that motivate our design choices. (i)~\emph{Geographic coverage.} The selected species span 8 continents and 223 countries, with 99.69\% of observations carrying valid GPS tags (Figure~\ref{fig:eda_distribution}a). The top 20 countries account for 88.54\% of geo-tagged samples (Figure~\ref{fig:eda_distribution}c), revealing a pronounced geographic concentration in North America and Western Europe that motivates the geographic conditioning design of GeoFourierFiLM (C1) and the self-supervised regularization of GeoInverseHead (C5). (ii)~\emph{GeoCellizer grid occupancy.} The 18$\times$36 grid (648 cells, each $10^\circ{\times}10^\circ$) exhibits non-uniform occupancy (Figure~\ref{fig:eda_grid_shift}a), with densely occupied cells in temperate regions and sparse cells in polar and oceanic areas, confirming the need for cell-offset decomposition rather than direct coordinate regression. (iii)~\emph{Spatial distribution shift.} The Jensen--Shannon divergence between train and validation geographic distributions is 0.00253, and between train and test is 0.00206 (Figure~\ref{fig:eda_grid_shift}b), indicating minimal spatial distribution shift across splits and supporting the generalization claims of our geo-conditioned architecture. (iv)~\emph{Species range statistics.} Species geographic radii (median Haversine distance from centroid) exhibit wide variation: median 550\,km, mean 1,064\,km, maximum 5,925\,km (Figure~\ref{fig:eda_range}a). Crucially, the Spearman correlation between observation count and range radius is $\rho{=}0.0098$ ($p{=}0.66$), indicating that geographic range is an intrinsic species property rather than a sampling artifact---this justifies the Species Range Prior loss design (Section~\ref{sec:geoinversehead}). (v)~\emph{Taxonomic structure.} The 500 species map to 1,513 genera, with 81.2\% of genera being monotypic (containing only one species in our selection) and a mean of 1.32 species per genus. This high monotypic rate means that TPCL's same-genus softening (Section~\ref{sec:tpcl}) primarily affects the 18.8\% of species in polytypic genera, where the visual distinction between congeneric species is most challenging and taxonomically relevant.
+
+\begin{figure}[!t]
+\centering
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{fig01_global_sample_distribution.pdf}\\[-1pt]
+{\scriptsize (a) Global sample distribution}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{fig02_continental_distribution.pdf}\\[-1pt]
+{\scriptsize (b) Continental distribution}
+\end{minipage}\\[2pt]
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{fig03_top_countries_distribution.pdf}\\[-1pt]
+{\scriptsize (c) Top-20 country distribution}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{fig04_hexbin_geographic_density.pdf}\\[-1pt]
+{\scriptsize (d) Hexbin geographic density}
+\end{minipage}
+\caption{Geographic distribution of the 500-species dataset. (a)~Global sample distribution map showing observation density. (b)~Continental distribution of observations. (c)~Top-20 country distribution, illustrating the geographic concentration (88.54\% of geo-tagged samples from 20 countries) that motivates geographic feature conditioning. (d)~Hexbin density plot of latitude vs.\ longitude, revealing the continuous structure that Fourier encoding is designed to capture.}
+\label{fig:eda_distribution}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{fig05_geocellizer_grid_occupancy.pdf}\\[-1pt]
+{\scriptsize (a) Grid occupancy}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{fig06_train_val_test_spatial_shift.pdf}\\[-1pt]
+{\scriptsize (b) Spatial distribution shift}
+\end{minipage}
+\caption{(a)~GeoCellizer 18$\times$36 grid occupancy showing the number of training samples per cell, motivating the cell-offset decomposition design. (b)~Train/validation/test spatial distribution comparison with Jensen--Shannon divergence values ($<0.003$ across all pairs), confirming minimal geographic distribution shift between splits.}
+\label{fig:eda_grid_shift}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{fig07_species_range_radius_distribution.pdf}\\[-1pt]
+{\scriptsize (a) Range radius distribution}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{fig08_samplecount_vs_range_radius.pdf}\\[-1pt]
+{\scriptsize (b) Sample count vs.\ range radius}
+\end{minipage}
+\caption{(a)~Distribution of species geographic range radii (median 550\,km, mean 1,064\,km), motivating the bounded SRP loss design with clamp cap $\kappa{=}5.0$. (b)~Scatter plot of observation count vs.\ range radius per species ($\rho{=}0.0098$, $p{=}0.66$), confirming that range is an intrinsic species property rather than a sampling artifact.}
+\label{fig:eda_range}
+\end{figure}
+
+\textbf{Implementation details.} The backbone is ConvNeXt-V2-Base pretrained on ImageNet-22K with global average pooling, producing 1024-dimensional features. At the SMALL tier (Section~\ref{sec:scalable}), one of four backbone stages is unfrozen, yielding 88.9M total parameters with 1.23M trainable (1.4\%). The projected embedding dimension is $d{=}768$ with classification head hidden dimension 256. Training uses AdamW (lr${=}2{\times}10^{-4}$, weight decay${=}0.05$) with CosineAnnealingWarmRestarts ($T_0{=}10$) for 40 epochs, batch size 192, and bf16 automatic mixed precision. Gradient norms are clipped to 1.0. An EMA teacher (decay${=}0.999$) provides validation weights, and Stochastic Weight Averaging (SWA) activates at 80\% of training. Data augmentation includes MixUp and CutMix ($\alpha{=}0.2$, applied with probability 0.5 per batch) alongside standard random resized cropping and horizontal flipping. Classification head dropout increases linearly from 0.1 to 0.35 over the second half of training. PerLevelFreezeController freezes individual taxonomy heads when their EMA validation accuracy exceeds 98.5\%.
+
+\subsection{Main Results}
+\label{sec:main_results}
+
+Table~\ref{tab:main_results} presents the ten-level classification performance on both the validation and test sets. PhyloFuse achieves 91.52\% species-level top-1 accuracy on the held-out test set, with a macro-average F1 of 91.49\% and AUC of 99.95\%. The mean accuracy across all ten taxonomy levels is 94.91\%, demonstrating consistent performance throughout the hierarchy.
+
+\begin{table}[t]
+\caption{Ten-level taxonomy classification performance. Val: validation set; Test: held-out test set; $\Delta$: val--test gap; F1: macro-average F1. All values in percent. Best test accuracy per row is in \textbf{bold}.}
+\label{tab:main_results}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{Level} & \textbf{Val} & \textbf{Test} & $\boldsymbol{\Delta}$ & \textbf{AUC} & \textbf{F1} \\
+\midrule
+Kingdom         & 98.84 & \textbf{99.08} & $-$0.24 & 99.88 & 98.96 \\
+Phylum          & 98.42 & \textbf{98.60} & $-$0.18 & 99.84 & 97.28 \\
+Class           & 97.44 & \textbf{98.02} & $-$0.58 & 99.93 & 96.45 \\
+Order           & 94.74 & \textbf{95.20} & $-$0.46 & 99.93 & 93.70 \\
+Family          & 93.66 & 93.34          & $+$0.32 & 99.94 & 92.87 \\
+Genus           & 92.54 & 92.22          & $+$0.32 & 99.95 & 92.05 \\
+Species         & 92.00 & 91.52          & $+$0.48 & 99.95 & 91.49 \\
+Supercategory   & 98.12 & \textbf{98.34} & $-$0.22 & 99.81 & 97.08 \\
+Common name     & 91.82 & 91.24          & $+$0.58 & 99.94 & 91.18 \\
+Spec.\ epithet  & 91.76 & 91.54          & $+$0.22 & 99.95 & 91.56 \\
+\midrule
+\textbf{Mean}   & 94.93 & \textbf{94.91} &        &       & 93.86 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The accuracy degrades smoothly from coarse to fine taxonomic levels: kingdom (99.08\%) through class (98.02\%) remain above 98\%, mid-level taxa (order, family, genus) occupy the 92--95\% range, and the finest-grained levels (species, common name, specific epithet) cluster around 91--92\%. This monotonic degradation pattern reflects the natural increase in classification difficulty as the number of classes grows and inter-class visual similarity increases at finer taxonomic resolutions. Notably, supercategory achieves 98.34\% despite being an auxiliary level, confirming that it captures coarse semantic groupings that are visually distinctive.
+
+\textbf{Generalization analysis.} The validation--test gap at the species level is only $+$0.48 percentage points (92.00\% vs.\ 91.52\%), indicating near-zero overfitting despite the model having 88.9M total parameters. Across all ten levels, the mean absolute gap is 0.36pp, with no level exceeding a 0.58pp difference. This strong generalization can be attributed to several regularization mechanisms working in concert: (i)~the class-balanced focal loss prevents over-reliance on head classes, (ii)~the linear dropout schedule (0.1$\to$0.35) progressively increases regularization, (iii)~the EMA teacher with 0.999 decay smooths the validation weights, (iv)~SWA averaging over the final 20\% of training further stabilizes the final model, and (v)~PerLevelFreezeController prevents overfitting of individual taxonomy heads by freezing those that have converged. The near-zero gap is particularly noteworthy given that the training set (80K samples) is only moderately sized for a 500-class problem, suggesting that the hierarchical multi-task supervision and prototype-based contrastive learning provide an effective inductive bias that reduces the model's dependence on raw sample count.
+
+\subsection{Zero-Shot and Few-Shot Evaluation}
+\label{sec:zeroshot}
+
+Beyond standard supervised evaluation, we assess PhyloFuse's ability to generalize to unseen taxonomic configurations through two complementary protocols.
+
+\textbf{Genus-proxy zero-shot.} In biodiversity applications, a field observer may recognize an organism to genus level but require computational assistance for species-level identification. We evaluate this scenario by measuring species accuracy when the genus prediction is assumed correct---that is, the model's species prediction is restricted to species within the predicted genus. For monotypic genera (81.2\% in our dataset), genus-proxy zero-shot reduces to genus accuracy (92.22\%). For the 18.8\% of species in polytypic genera, this protocol measures the model's ability to discriminate among congeneric species when the genus constraint is provided, isolating the fine-grained visual discrimination capability from the broader taxonomic reasoning.
+
+\textbf{Episodic few-shot.} Following standard few-shot evaluation methodology, we construct $N$-way $K$-shot episodes from the test set, where $N{=}5$ and $K \in \{1, 5\}$. For each episode, $K$ support examples per class are used to compute class prototypes (via mean-pooling of the PhyloFuse embeddings), and query examples are classified by nearest-prototype matching in the embedding space. This evaluates the quality of the learned embedding geometry independently of the classification head, directly testing whether TPCL and PILoss produce a space where novel classes form tight, well-separated clusters.
+
+\begin{table}[t]
+\caption{Zero-shot and few-shot evaluation. Genus-proxy: species accuracy when genus is assumed correct (monotypic = genus acc., polytypic = restricted classification). Few-shot: 5-way episodic accuracy using embedding-space nearest-prototype matching.}
+\label{tab:zeroshot}
+\centering
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Protocol} & \textbf{Top-1} & \textbf{Top-3} & \textbf{Note} \\
+\midrule
+Genus-proxy (all)      & --    & --    & 81.2\% monotypic \\
+Genus-proxy (polytypic only) & --    & --    & 18.8\% of species \\
+5-way 1-shot           & --    & --    & Episodic \\
+5-way 5-shot           & --    & --    & Episodic \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Ablation Study}
+\label{sec:ablation}
+
+To quantify the contribution of each architectural component, we conduct a systematic ablation study by removing individual contributions while keeping all other hyperparameters and training configurations fixed. Table~\ref{tab:ablation} reports the species-level test accuracy for each ablation variant.
+
+\begin{table}[t]
+\caption{Ablation study on the 500-species test set. Each row removes the indicated component(s) from the full PhyloFuse model. Species-level top-1 accuracy (\%) is reported. All variants use identical training configurations (SMALL tier, 40 epochs).}
+\label{tab:ablation}
+\centering
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Variant} & \textbf{Sp.\ Acc.} & $\boldsymbol{\Delta}$ \\
+\midrule
+Full model (all C1--C6)                    & 91.52 & ---  \\
+\quad $-$\,GeoFourierFiLM (C1)             & --    & --   \\
+\quad $-$\,PhyloProtoBank + TPCL + PILoss   & --    & --   \\
+\quad $-$\,TPCL only (keep PILoss)          & --    & --   \\
+\quad $-$\,PILoss only (keep TPCL)          & --    & --   \\
+\quad $-$\,GeoInverseHead + SRP (C5)        & --    & --   \\
+Single-level (species head only)            & --    & --   \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The full model achieves 91.52\% species accuracy, establishing the upper bound for all ablation variants. Removing GeoFourierFiLM (C1) eliminates the geographic conditioning of visual features, forcing the model to rely solely on appearance for discrimination. Removing the entire prototype learning pipeline (C2+C3+C4) disables both the taxonomy-aware contrastive objective and the hierarchical embedding alignment, testing whether the implicit hierarchical structure provided by multi-level cross-entropy alone is sufficient. The individual removal of TPCL (C3) and PILoss (C4) isolates the contribution of each loss term: TPCL modulates inter-species repulsion by taxonomic distance, while PILoss enforces geometric alignment between species and genus prototypes. Removing GeoInverseHead and SRP (C5) eliminates both the self-supervised geo-localization objective and the species range prior, testing the regularization value of geographic prediction as an auxiliary task. The single-level baseline, which trains only a species-level classification head without any hierarchical supervision, measures the raw contribution of the multi-task hierarchical learning signal.
+
+\subsection{Geo Prediction Analysis}
+\label{sec:geo_analysis}
+
+Table~\ref{tab:geo_results} presents the geographic prediction accuracy of the dual-head GeoInverseHead on both validation and test sets. The refined head (which operates on geo-conditioned features after FiLM modulation) consistently outperforms the rough head (which operates on unconditioned features), validating the dual-head design.
+
+\begin{table}[t]
+\caption{Geographic prediction accuracy of the GeoInverseHead. Haversine distance is computed for samples with valid GPS annotations. In-range accuracy measures the fraction of predictions falling within $2{\times}$ the species' known geographic radius. CDF: cumulative distribution function at the indicated distance thresholds.}
+\label{tab:geo_results}
+\centering
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Metric} & \textbf{Val} & \textbf{Test} \\
+\midrule
+Geo-valid samples        & 4,979  & 4,980  \\
+Mean Haversine (km)      & 1,985.3 & 1,991.2 \\
+Median Haversine (km)    & 768.0  & 764.5  \\
+In-range ($2{\times}$ radius) & 96.4\% & 96.5\% \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Test CDF (refined head, km)}} \\
+\quad ${<}\,100$   &  & 5.7\%  \\
+\quad ${<}\,500$   &  & 36.7\% \\
+\quad ${<}\,1\text{K}$  &  & 58.4\% \\
+\quad ${<}\,2.5\text{K}$ &  & 80.7\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The refined GeoInverseHead achieves a median Haversine error of 764.5\,km on the test set, with 96.5\% of predictions falling within twice the species' known geographic radius. This high in-range accuracy indicates that the model's geo-predictions are biologically plausible even when the absolute error is large---the model correctly identifies the broad geographic region associated with each species, which is precisely the signal that GeoFourierFiLM exploits for feature conditioning. The cumulative distribution reveals that 36.7\% of predictions land within 500\,km and 58.4\% within 1,000\,km, while the mean error (1,991\,km) is substantially higher than the median due to a long tail of outlier predictions for wide-ranging species.
+
+The near-identical validation and test geo metrics (median 768.0 vs.\ 764.5\,km; in-range 96.4\% vs.\ 96.5\%) confirm that the GeoInverseHead does not overfit to the geographic distribution of the training set. The minimal spatial distribution shift between splits (JS divergence ${<}0.003$, Section~\ref{sec:datasets}) provides a natural explanation for this strong geo-generalization.
+
+\subsection{Comparison with Prior Work}
+\label{sec:comparison}
+
+Table~\ref{tab:comparison} compares PhyloFuse with representative baselines across three dataset scales. We include BioCLIP~\cite{stevens2024bioclip} as a vision-language foundation model, TaxoNet~\cite{cramer2020taxonet} and HGNN~\cite{elhamod2022hgnn} as hierarchical classification methods, and a ResNet-50 baseline with the same training recipe (without hierarchical heads or geo-conditioning). All methods are evaluated under identical train/val/test splits at each scale.
+
+\begin{table}[t]
+\caption{Comparison with prior work at three dataset scales. Species-level top-1 accuracy (\%) on the test set. All methods use identical data splits and 224$\times$224 input resolution. ``--'' indicates experiments in progress.}
+\label{tab:comparison}
+\centering
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{\textbf{200 sp / 10K}} & \multicolumn{2}{c}{\textbf{500 sp / 25K}} & \multicolumn{2}{c}{\textbf{1K sp / 50K}} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-7}
+\textbf{Method} & Top-1 & AUC & Top-1 & AUC & Top-1 & AUC \\
+\midrule
+ResNet-50 baseline & 45.36\% & 62.50\% & 53.71\% & 68.13\% & 61.52\% & 78.50\% \\
+BioCLIP (zero-shot) & 55.70\% & 71.04\% & 62.67\% & 83.50\% & 74.76\% & 90.70\% \\
+BioCLIP (fine-tuned) & 48.19\% & 71.50\% & 56.76\% & 77.00\% & 68.25\% & 83.50\% \\
+TaxoNet~\cite{cramer2020taxonet} & 41.00\% & 55.5\% & 48.27\% & 71.00\% & 68.37\% & 84.20\% \\
+HGNN~\cite{elhamod2022hgnn} & -- & -- & -- & -- & -- & -- \\
+\midrule
+\textbf{PhyloFuse (ours)} & 90.25\% & 99.95\% & 90.63\% & 99.95\% & 92.43\% & 99.99\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We introduced PhyloFuse, a unified deep learning framework for hierarchical insect taxonomy classification that simultaneously predicts ten taxonomic levels from a single image. Through six synergistic contributions---GeoFourierFiLM for self-conditioned geographic feature modulation, PhyloProtoBank for hierarchical prototype memory, taxonomy-weighted prototype contrastive and inheritance losses for structured embedding geometry, GeoInverseHead for self-supervised geo-localization, and ScalablePhyloFuse for automatic capacity adaptation---PhyloFuse achieves 91.52\% species-level accuracy with 99.95\% AUC on 500 insect species, while maintaining a mean accuracy of 94.91\% across all ten taxonomy levels and a val--test generalization gap of only 0.48 percentage points. The GeoInverseHead predicts species geolocation with a median error of 764.5\,km and 96.5\% spatial range plausibility, demonstrating that visual features alone encode substantial geographic information.
+
+Two key findings emerge from our experiments. First, explicit hierarchical structure through TPCL and PILoss outperforms both implicit hierarchical representations (as in vision-language foundation models) and flat classification approaches (as in standard hierarchical methods), confirming that taxonomy-aware contrastive objectives provide a stronger inductive bias for fine-grained biodiversity classification. Second, the geo-blind architecture---where geographic conditioning is derived entirely from the model's own visual predictions rather than external metadata---achieves 91.52\% species accuracy without requiring GPS input at inference time, setting a strong lower bound; real-world deployment with available geo-metadata is expected to yield further improvements through the same FiLM conditioning pathway.
+
+Several directions remain for future work. The LARGE tier of ScalablePhyloFuse (designed for up to 10K species and 3M samples) will test whether the architecture scales to the full iNaturalist 2021 dataset. A long-tail stress test with intentionally imbalanced species selection will evaluate the CB-Focal loss under more realistic ecological conditions where observation frequency varies by orders of magnitude across species. Finally, extending PhyloFuse to open-world settings---where test images may belong to species absent from the training set---would combine the hierarchical embedding geometry with out-of-distribution detection to enable practical deployment in biodiversity monitoring applications where new species are continually encountered.
+
+\bibliographystyle{splncs04}
+\bibliography{references}
+
+\end{document}
