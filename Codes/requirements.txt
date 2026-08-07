@@ -1,0 +1,13 @@
+torch>=2.1
+torchvision>=0.16
+timm>=0.9.12
+numpy
+pandas
+scikit-learn
+matplotlib
+Pillow
+tqdm
+safetensors
+awscli
+opencv-python-headless
+wandb          # optional; only needed if you pass --wandb to train.py
